@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#22c55e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Loop Runner</title>
+  <style>
+    html,body {margin:0;height:100%;background:#0a1522;overflow:hidden}
+    canvas {display:block;width:100vw;height:100vh;touch-action:none}
+    .ui {
+      position:fixed;left:10px;top:10px;z-index:10;display:flex;gap:8px;align-items:center;
+      background:rgba(0,0,0,.35);backdrop-filter:blur(8px);padding:8px 10px;border-radius:12px;
+      color:#E6F2FF;font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;font-size:12px
+    }
+    .ui label{opacity:.9}
+    .brand {position:fixed;right:10px;bottom:10px;color:#a7f3d0;opacity:.85;font-size:12px;font-family:ui-sans-serif,system-ui}
+    input[type=range], select {
+      background:rgba(255,255,255,.06);color:#E6F2FF;border:1px solid rgba(255,255,255,.18);
+      padding:4px;border-radius:8px
+    }
+    .btn{padding:4px 8px;border-radius:10px;background:#22c55e;color:#041014;text-decoration:none;font-weight:700}
+  </style>
+</head>
+<body>
+  <div class="ui">
+    速度 <input id="speed" type="range" min="1" max="8" value="4">
+    難易度 <select id="mode"><option value="demo">デモ</option><option value="easy">EASY</option><option value="hard">HARD</option></select>
+    <a id="fs" href="#" class="btn">全画面</a>
+    <span style="opacity:.8">スペース/タップでジャンプ</span>
+  </div>
+  <div class="brand">Loop Runner</div>
+  <canvas id="c"></canvas>
+<script>
+const DPR = Math.min(devicePixelRatio||1, 2);
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+function resize(){ canvas.width = Math.floor(innerWidth*DPR); canvas.height = Math.floor(innerHeight*DPR); }
+addEventListener('resize', resize, {passive:true}); resize();
+
+// World parameters
+let speed = 4; // tiles/sec base
+const gravity = 0.35 * DPR;
+const jumpV = 7.5 * DPR;
+const groundY = () => Math.floor(canvas.height*0.78);
+
+// Parallax layers
+const layers = [
+  { speed: 0.2, draw: drawSky },
+  { speed: 0.3, draw: drawClouds },
+  { speed: 0.5, draw: drawHills },
+  { speed: 1.0, draw: drawGround }
+];
+
+// Player (pixel runner)
+const player = {
+  x: () => Math.floor(canvas.width*0.28),
+  y: groundY(), vy: 0, onGround: true,
+  t: 0, // animation timer
+};
+
+// Obstacles (optional)
+let obstacles = [];
+
+// Controls UI
+const speedRange = document.getElementById('speed');
+speedRange.addEventListener('input', ()=> speed = parseInt(speedRange.value,10));
+const modeSel = document.getElementById('mode');
+
+// Helpers
+function rand(a,b){ return a + Math.random()*(b-a); }
+
+// Drawing functions
+function drawSky(ctx, ox){
+  const W=canvas.width, H=canvas.height;
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, '#061425');
+  g.addColorStop(1, '#0a2746');
+  ctx.fillStyle = g;
+  ctx.fillRect(0,0,W,H);
+}
+
+function drawClouds(ctx, ox){
+  const W=canvas.width, H=canvas.height;
+  ctx.save(); ctx.globalAlpha = 0.5;
+  for(let i=0;i<6;i++){
+    const y = H*0.18 + 20*Math.sin((i*1.7)+time*0.05);
+    const x = ( (i*260 - (ox*60)% (W+260)) ) - 130;
+    cloud(x, y, 80, 24);
+  }
+  ctx.restore();
+}
+function cloud(x,y,w,h){
+  ctx.fillStyle = '#dbeafe';
+  roundRect(x,y,w,h,16);
+  roundRect(x+w*0.3,y-12,w*0.6,h,18);
+  roundRect(x-w*0.2,y-8,w*0.7,h,12);
+}
+
+function drawHills(ctx, ox){
+  const W=canvas.width, H=canvas.height;
+  ctx.fillStyle = '#0e3a2a';
+  for(let i=0;i<5;i++){
+    const x = ( (i*420 - (ox*120)% (W+420)) ) - 210;
+    hill(x, H*0.85, 260, 90);
+  }
+  ctx.fillStyle = '#14532d';
+  for(let i=0;i<5;i++){
+    const x = ( (i*420 - (ox*160)% (W+420)) ) - 210;
+    hill(x+120, H*0.9, 280, 110);
+  }
+}
+function hill(x, y, w, h){
+  ctx.beginPath();
+  ctx.arc(x, y, w, Math.PI, 2*Math.PI);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawGround(ctx, ox){
+  const W=canvas.width, H=canvas.height;
+  const y = groundY();
+  // dirt
+  ctx.fillStyle = '#065f46';
+  ctx.fillRect(0, y, W, H-y);
+  // tiles
+  const tileW = 64 * DPR;
+  for(let i=0;i<=W/tileW+1;i++){
+    const x = Math.floor(i*tileW - (ox*tileW*speed*0.5)%(tileW));
+    drawTile(x, y - 16*DPR);
+  }
+}
+
+function drawTile(x, y){
+  const w = 64*DPR, h = 16*DPR;
+  ctx.fillStyle = '#10b981';
+  roundRect(x, y, w, h, 6*DPR);
+  ctx.fillStyle = '#064e3b';
+  ctx.fillRect(x, y+h-5*DPR, w, 5*DPR);
+  // grass blades
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 1*DPR;
+  for(let i=0;i<10;i++){
+    const gx = x + i*(w/10) + (i%2?2:-2);
+    ctx.beginPath(); ctx.moveTo(gx, y+2*DPR); ctx.lineTo(gx+rand(-3,3)*DPR, y-3*DPR); ctx.stroke();
+  }
+}
+
+// Player sprite (8-frame run)
+function drawPlayer(){
+  const baseX = player.x(), baseY = player.y - 18*DPR;
+  const t = player.t;
+  const phase = Math.floor(t*12)%8;
+  // shadow
+  ctx.globalAlpha = 0.25; ctx.fillStyle='#000';
+  ctx.beginPath(); ctx.ellipse(baseX+6*DPR, groundY()+2*DPR, 10*DPR, 3*DPR, 0, 0, Math.PI*2); ctx.fill();
+  ctx.globalAlpha = 1;
+  // body
+  const palette = {shirt:'#fef08a', cap:'#38bdf8', skin:'#fde68a', pants:'#0ea5e9', shoe:'#082f49'};
+  const up = (phase%2? -1:1)*1.2*DPR + (player.onGround?0: -2*DPR);
+  // torso
+  ctx.fillStyle = palette.shirt;
+  roundRect(baseX, baseY+up, 12*DPR, 12*DPR, 3*DPR);
+  // head
+  ctx.fillStyle = palette.skin;
+  roundRect(baseX+2*DPR, baseY-8*DPR+up, 8*DPR, 8*DPR, 3*DPR);
+  // cap
+  ctx.fillStyle = palette.cap;
+  roundRect(baseX+2*DPR, baseY-10*DPR+up, 9*DPR, 4*DPR, 2*DPR);
+  // legs
+  ctx.fillStyle = palette.pants;
+  const leg = Math.sin(t*10);
+  roundRect(baseX+1*DPR, baseY+10*DPR+up, 4*DPR, 8*DPR + 2*DPR*leg, 2*DPR);
+  roundRect(baseX+7*DPR, baseY+10*DPR+up, 4*DPR, 8*DPR - 2*DPR*leg, 2*DPR);
+  // shoes
+  ctx.fillStyle = palette.shoe;
+  roundRect(baseX+0*DPR, baseY+18*DPR+up, 6*DPR, 3*DPR, 1*DPR);
+  roundRect(baseX+6*DPR, baseY+18*DPR+up, 6*DPR, 3*DPR, 1*DPR);
+  // arms
+  ctx.fillStyle = palette.shirt;
+  roundRect(baseX-2*DPR, baseY+2*DPR+up, 4*DPR, 7*DPR, 2*DPR);
+  roundRect(baseX+10*DPR, baseY+2*DPR+up, 4*DPR, 7*DPR, 2*DPR);
+}
+
+// Rounded rect helper
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+  ctx.fill();
+}
+
+// Spawn obstacles based on mode
+function ensureObstacles(){
+  if(modeSel.value==='demo'){ obstacles = []; return; }
+  const W = canvas.width;
+  if(obstacles.length<5){
+    const lastX = obstacles.length? obstacles[obstacles.length-1].x : W + 200*DPR;
+    const gap = (modeSel.value==='hard'? rand(220,340): rand(300,480)) * DPR;
+    obstacles.push({ x: Math.max(lastX + gap, W + gap), w: 18*DPR, h: rand(18,26)*DPR, passed:false });
+  }
+  // remove off-screen
+  obstacles = obstacles.filter(o => o.x > -100*DPR);
+}
+
+// Physics & update
+let time = 0, off = 0;
+function update(dt){
+  time += dt;
+  off += dt * speed;
+  // player gravity
+  player.vy += gravity;
+  player.y += player.vy;
+  const gY = groundY();
+  if(player.y >= gY){ player.y = gY; player.vy = 0; player.onGround = true; } else { player.onGround = false; }
+  player.t += dt;
+
+  // obstacles
+  ensureObstacles();
+  for(const o of obstacles){ o.x -= speed*4*DPR*dt; }
+
+  // auto hop in demo
+  if(modeSel.value==='demo' && player.onGround && Math.sin(time*0.6)>0.98){
+    jump();
+  }
+}
+
+// Draw
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // parallax
+  layers[0].draw(ctx, off*layers[0].speed);
+  layers[1].draw(ctx, off*layers[1].speed);
+  layers[2].draw(ctx, off*layers[2].speed);
+  layers[3].draw(ctx, off*layers[3].speed);
+  // obstacles
+  ctx.fillStyle = '#064e3b';
+  for(const o of obstacles){
+    roundRect(o.x, groundY()-o.h, o.w, o.h, 3*DPR);
+  }
+  // player
+  drawPlayer();
+}
+
+// Jump
+function jump(){
+  if(player.onGround){
+    player.vy = -jumpV;
+    player.onGround = false;
+  } else {
+    // small coyote/double-jump feel
+    if(player.vy > -jumpV*0.5){
+      player.vy = -jumpV*0.8;
+    }
+  }
+}
+
+// Input
+addEventListener('keydown', e=>{ if(e.code==='Space' || e.code==='ArrowUp'){ jump(); e.preventDefault(); } });
+canvas.addEventListener('pointerdown', e=>{ jump(); e.preventDefault(); });
+
+// Fullscreen
+document.getElementById('fs').addEventListener('click', (e)=>{
+  e.preventDefault();
+  if(document.fullscreenElement) document.exitFullscreen();
+  else canvas.requestFullscreen?.();
+});
+
+// Main loop
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.05, (now - last)/1000); last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// PWA
+if('serviceWorker' in navigator){ addEventListener('load', ()=> navigator.serviceWorker.register('./sw.js')); }
+</script>
+</body>
+</html>
